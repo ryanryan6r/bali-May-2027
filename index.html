@@ -31,6 +31,15 @@
         <option value="2027-05-16">Sun 16 May</option>
         <option value="2027-05-17">Mon 17 May</option>
       </select>
+      <select id="typeSelect" aria-label="Destination type">
+        <option value="auto" selected>🏷️ Type: auto-detect</option>
+        <option value="restaurant">🍽️ Restaurant</option>
+        <option value="sightseeing">📸 Sightseeing</option>
+        <option value="water">🌊 Water activities</option>
+        <option value="stay">🏡 Stay / villa</option>
+        <option value="shopping">🛍️ Shopping</option>
+        <option value="other">📌 Other</option>
+      </select>
       <button id="addBtn" type="button" class="primary">Add</button>
     </div>
     <p class="hint">Pick a suggestion from the dropdown, or type a name and press Add to geocode it. Clicking the map also adds that spot.</p>
@@ -48,7 +57,9 @@
     </div>
     <div id="status" role="status"></div>
     <h2>Your destinations <span id="countBadge" class="badge">0</span></h2>
-    <ol id="placeList"></ol>
+    <div class="filter-row" id="typeFilters" role="group" aria-label="Filter by destination type"></div>
+    <div class="table-wrap"><table id="destTable"></table></div>
+    <ol id="placeList" hidden></ol>
     <p id="emptyMsg" class="hint">No destinations yet. Add your villa first, then the places you want to visit.</p>
     <h2>Leg by leg (in list order)</h2>
     <div id="legs"></div>

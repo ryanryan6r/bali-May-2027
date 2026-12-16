@@ -83,3 +83,16 @@ footer { padding: 0 24px 22px; color: var(--muted); font-size: 13px; }
   .add-row { flex-wrap: wrap; }
   .add-row input { flex-basis: 100%; }
 }
+
+.filter-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.filter-row button { padding: 5px 12px; font-size: 13px; }
+.filter-row button.active { background: var(--teal); color: #fff; border-color: var(--teal); font-weight: 600; }
+.type-badge { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.type-restaurant { background: #fde8e0; color: #9a3b12; }
+.type-sightseeing { background: #e3ecfd; color: #1d4e9e; }
+.type-water { background: #dff3f7; color: #0b5e73; }
+.type-stay { background: #e6f4e3; color: #2c6e2a; }
+.type-shopping { background: #f6e3f7; color: #7a2a80; }
+.type-other { background: #eeeeee; color: #555555; }
+#destTable td .row-actions button { padding: 3px 8px; border-radius: 8px; }
+#destTable tr { cursor: pointer; }

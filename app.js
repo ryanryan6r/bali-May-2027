@@ -20,16 +20,40 @@ const SAMPLE_PLACES = [
 
 let map, autocomplete, geocoder, directionsService, directionsRenderer, distanceMatrix;
 let markers = [];
-let places = loadPlaces(); // [{name, address, lat, lng, placeId, day}]
+let places = loadPlaces(); // [{name, address, lat, lng, placeId, day, type}]
+let typeFilter = "all";
+
+const TYPES = {
+  restaurant: { label: "Restaurant", icon: "🍽️" },
+  sightseeing: { label: "Sightseeing", icon: "📸" },
+  water: { label: "Water activities", icon: "🌊" },
+  stay: { label: "Stay / villa", icon: "🏡" },
+  shopping: { label: "Shopping", icon: "🛍️" },
+  other: { label: "Other", icon: "📌" },
+};
+
+// Guess a destination type from Google Places "types" (falls back to name keywords).
+function detectType(placeTypes, name) {
+  const t = placeTypes || [];
+  const n = (name || "").toLowerCase();
+  if (t.some((x) => ["restaurant","cafe","bar","bakery","food","meal_takeaway","meal_delivery"].includes(x))) return "restaurant";
+  if (t.some((x) => ["lodging","hotel","resort_hotel","villa","guest_house","hostel"].includes(x)) ||
+      /villa|hotel|resort/.test(n)) return "stay";
+  if (t.some((x) => ["shopping_mall","store","supermarket","clothing_store","market"].includes(x))) return "shopping";
+  if (/beach|surf|snorkel|dive|diving|water|rafting|jet ski|parasail|banana boat|sea walker|turtle/.test(n)) return "water";
+  if (t.some((x) => ["tourist_attraction","museum","park","place_of_worship","hindu_temple","natural_feature","point_of_interest","establishment"].includes(x))) return "sightseeing";
+  return "other";
+}
+function typeOf(p) { return TYPES[p.type] ? p.type : "other"; }
 let pendingPlace = null;   // place chosen from autocomplete, not yet added
 
 const $ = (id) => document.getElementById(id);
 const els = {};
 
 document.addEventListener("DOMContentLoaded", () => {
-  ["placeInput","daySelect","addBtn","modeSelect","trafficCheck","clearBtn","status",
+  ["placeInput","daySelect","typeSelect","addBtn","modeSelect","trafficCheck","clearBtn","status",
    "placeList","emptyMsg","countBadge","legs","matrix","summary","sampleBtn",
-   "exportBtn","importFile"].forEach((id) => (els[id] = $(id)));
+   "exportBtn","importFile","typeFilters","destTable"].forEach((id) => (els[id] = $(id)));
 
   els.addBtn.addEventListener("click", addFromInput);
   els.placeInput.addEventListener("keydown", (e) => {
@@ -79,7 +103,7 @@ window.initMap = function () {
 
   // Bias autocomplete to Bali / Indonesia.
   autocomplete = new google.maps.places.Autocomplete(els.placeInput, {
-    fields: ["place_id", "name", "formatted_address", "geometry"],
+    fields: ["place_id", "name", "formatted_address", "geometry", "types"],
     componentRestrictions: { country: "id" },
     bounds: new google.maps.LatLngBounds(
       { lat: -8.9, lng: 114.4 }, { lat: -8.0, lng: 115.8 }
@@ -95,6 +119,7 @@ window.initMap = function () {
         lat: p.geometry.location.lat(),
         lng: p.geometry.location.lng(),
         placeId: p.place_id || null,
+        detectedType: detectType(p.types, p.name),
       };
       addPlace(pendingPlace);
       pendingPlace = null;
@@ -147,7 +172,10 @@ function addFromInput() {
 }
 
 function addPlace(p) {
-  places.push({ ...p, day: els.daySelect.value });
+  const chosen = els.typeSelect.value;
+  const type = chosen !== "auto" ? chosen : (p.detectedType || detectType(null, p.name));
+  const { detectedType, ...rest } = p;
+  places.push({ ...rest, day: els.daySelect.value, type });
   savePlaces();
   setStatus(`Added ${p.name}.`);
   refresh();
@@ -176,6 +204,7 @@ function geocode(address) {
         lat: r.geometry.location.lat(),
         lng: r.geometry.location.lng(),
         placeId: r.place_id,
+        detectedType: detectType(r.types, address),
       });
     });
   });
@@ -206,30 +235,58 @@ function refresh() {
 function renderList() {
   els.countBadge.textContent = places.length;
   els.emptyMsg.style.display = places.length ? "none" : "block";
-  els.placeList.innerHTML = "";
-  places.forEach((p, i) => {
-    const li = document.createElement("li");
-    li.innerHTML = `
-      <span class="pin">${i + 1}</span>
-      <span class="place-main">
-        <span class="place-name"></span><br />
-        <span class="place-meta"></span>
-      </span>
-      <span class="place-actions">
+  renderTypeFilters();
+  renderDestTable();
+}
+
+function renderTypeFilters() {
+  const counts = { all: places.length };
+  places.forEach((p) => { counts[typeOf(p)] = (counts[typeOf(p)] || 0) + 1; });
+  const chips = [{ key: "all", label: "All", icon: "🗂️" },
+                 ...Object.entries(TYPES).map(([key, v]) => ({ key, ...v }))];
+  els.typeFilters.innerHTML = "";
+  chips.forEach(({ key, label, icon }) => {
+    if (key !== "all" && !counts[key]) return; // hide empty types
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = `${icon} ${label} (${counts[key] || 0})`;
+    b.className = typeFilter === key ? "active" : "";
+    b.onclick = () => { typeFilter = key; renderList(); renderMarkers(); };
+    els.typeFilters.appendChild(b);
+  });
+}
+
+function renderDestTable() {
+  const rows = places
+    .map((p, i) => ({ p, i }))
+    .filter(({ p }) => typeFilter === "all" || typeOf(p) === typeFilter);
+  if (!places.length) { els.destTable.innerHTML = ""; return; }
+  let html = "<tr><th>#</th><th>Destination</th><th>Type</th><th>Day</th><th></th></tr>";
+  if (!rows.length) {
+    html += `<tr><td colspan="5">No ${TYPES[typeFilter].label.toLowerCase()} destinations yet.</td></tr>`;
+  }
+  rows.forEach(({ p, i }) => {
+    const t = TYPES[typeOf(p)];
+    html += `<tr data-i="${i}">
+      <td><span class="pin">${i + 1}</span></td>
+      <td><strong>${escapeHtml(p.name)}</strong><br><span class="place-meta">${escapeHtml(p.address || "")}</span></td>
+      <td><span class="type-badge type-${typeOf(p)}">${t.icon} ${t.label}</span></td>
+      <td>${formatDay(p.day)}</td>
+      <td class="row-actions">
         <button title="Move up" data-act="up">↑</button>
         <button title="Move down" data-act="down">↓</button>
         <button title="Remove" data-act="del">✕</button>
-      </span>`;
-    li.querySelector(".place-name").textContent = p.name;
-    li.querySelector(".place-meta").textContent =
-      `${formatDay(p.day)} · ${p.address || ""}`;
-    li.querySelector('[data-act="up"]').onclick = () => movePlace(i, -1);
-    li.querySelector('[data-act="down"]').onclick = () => movePlace(i, 1);
-    li.querySelector('[data-act="del"]').onclick = () => removePlace(i);
-    li.querySelector(".place-main").onclick = () => {
-      if (map) { map.panTo({ lat: p.lat, lng: p.lng }); map.setZoom(14); }
+      </td></tr>`;
+  });
+  els.destTable.innerHTML = html;
+  els.destTable.querySelectorAll("tr[data-i]").forEach((tr) => {
+    const i = Number(tr.dataset.i);
+    tr.querySelector('[data-act="up"]').onclick = (e) => { e.stopPropagation(); movePlace(i, -1); };
+    tr.querySelector('[data-act="down"]').onclick = (e) => { e.stopPropagation(); movePlace(i, 1); };
+    tr.querySelector('[data-act="del"]').onclick = (e) => { e.stopPropagation(); removePlace(i); };
+    tr.onclick = () => {
+      if (map) { map.panTo({ lat: places[i].lat, lng: places[i].lng }); map.setZoom(14); }
     };
-    els.placeList.appendChild(li);
   });
 }
 
@@ -241,9 +298,10 @@ function renderMarkers() {
       position: { lat: p.lat, lng: p.lng },
       label: { text: String(i + 1), color: "#fff", fontWeight: "bold" },
       title: p.name,
+      opacity: typeFilter === "all" || typeOf(p) === typeFilter ? 1 : 0.25,
     });
     const info = new google.maps.InfoWindow({
-      content: `<strong>${escapeHtml(p.name)}</strong><br>${escapeHtml(p.address || "")}<br>${formatDay(p.day)}`,
+      content: `<strong>${escapeHtml(p.name)}</strong><br>${TYPES[typeOf(p)].icon} ${TYPES[typeOf(p)].label}<br>${escapeHtml(p.address || "")}<br>${formatDay(p.day)}`,
     });
     marker.addListener("click", () => info.open(map, marker));
     return marker;

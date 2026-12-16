@@ -4,6 +4,10 @@ A small static website for planning a Bali trip. Add destinations (search with
 Google Places autocomplete, type a name, or click the map), assign each one a
 day, reorder them, and the site shows:
 
+- a table of all your destinations with a type for each one (restaurant,
+  sightseeing, water activities, stay/villa, shopping, other) — auto-detected
+  from Google Places data or chosen by you when adding — and filter buttons to
+  show only one type at a time (non-matching map markers fade out);
 - an interactive Google Map with numbered markers and the route drawn through
   your destinations in list order;
 - leg-by-leg distance and expected travel time between consecutive stops
