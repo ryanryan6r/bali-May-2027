@@ -6,7 +6,7 @@
  *
  * When APP_CONFIG.USE_GOOGLE_MAPS is false (or no API key is provided),
  * this module is never activated and the website runs 100% normally using
- * OSMMapService (Leaflet + OpenStreetMap).
+ * OSMMapService (Leaflet + OpenStreetMap + Nominatim).
  */
 window.GoogleMapsService = (function () {
   let map = null;
@@ -61,7 +61,8 @@ window.GoogleMapsService = (function () {
       map.addListener("click", (event) => {
         onMapClick({
           lat: Number(event.latLng.lat().toFixed(6)),
-          lng: Number(event.latLng.lng().toFixed(6))
+          lng: Number(event.latLng.lng().toFixed(6)),
+          name: ""
         });
       });
     }
@@ -77,6 +78,18 @@ window.GoogleMapsService = (function () {
     }
   }
 
+  function hasValidCoords(dest) {
+    return (
+      dest &&
+      dest.lat !== null &&
+      dest.lng !== null &&
+      dest.lat !== "" &&
+      dest.lng !== "" &&
+      !Number.isNaN(Number(dest.lat)) &&
+      !Number.isNaN(Number(dest.lng))
+    );
+  }
+
   function renderDestinations(destinations) {
     if (!map || !window.google || !window.google.maps) return;
     clearLayers();
@@ -87,6 +100,7 @@ window.GoogleMapsService = (function () {
     const path = [];
 
     destinations.forEach((dest, index) => {
+      if (!hasValidCoords(dest)) return;
       const position = { lat: Number(dest.lat), lng: Number(dest.lng) };
       path.push(position);
       bounds.extend(position);
@@ -129,16 +143,16 @@ window.GoogleMapsService = (function () {
       });
     }
 
-    if (destinations.length === 1) {
+    if (path.length === 1) {
       map.setCenter(path[0]);
       map.setZoom(13);
-    } else {
+    } else if (path.length > 1) {
       map.fitBounds(bounds, 48);
     }
   }
 
   function focusDestination(dest) {
-    if (!map || !dest) return;
+    if (!map || !hasValidCoords(dest)) return;
     const position = { lat: Number(dest.lat), lng: Number(dest.lng) };
     map.panTo(position);
     map.setZoom(14);
@@ -150,10 +164,6 @@ window.GoogleMapsService = (function () {
     }
   }
 
-  /**
-   * Uses Google DistanceMatrixService to compute real driving distance
-   * and expected travel time between consecutive destinations.
-   */
   async function calculateLegs(destinations) {
     if (!destinations || destinations.length === 0) return [];
     const results = [{ distanceKm: 0, distanceText: "Start", durationMin: 0, durationText: "—", source: "Google Maps" }];
@@ -171,6 +181,17 @@ window.GoogleMapsService = (function () {
     const service = new google.maps.DistanceMatrixService();
 
     for (let i = 1; i < destinations.length; i++) {
+      if (!hasValidCoords(destinations[i - 1]) || !hasValidCoords(destinations[i])) {
+        results.push({
+          distanceKm: 0,
+          distanceText: "Unpinned",
+          durationMin: 0,
+          durationText: "—",
+          source: "No coordinates"
+        });
+        continue;
+      }
+
       const origin = { lat: Number(destinations[i - 1].lat), lng: Number(destinations[i - 1].lng) };
       const destination = { lat: Number(destinations[i].lat), lng: Number(destinations[i].lng) };
 

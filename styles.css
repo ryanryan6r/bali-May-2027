@@ -97,11 +97,17 @@ body {
   transition: background 0.15s ease, transform 0.1s ease, border-color 0.15s ease;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
 }
 
 .btn:active {
   transform: translateY(1px);
+}
+
+.btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
 }
 
 .btn-primary {
@@ -170,6 +176,7 @@ body {
   font-size: 1rem;
   font-weight: 700;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
@@ -183,7 +190,7 @@ body {
 
 .form-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  grid-template-columns: 1.5fr 1fr 1fr 1.1fr auto;
   gap: 12px;
   align-items: end;
 }
@@ -192,6 +199,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  position: relative;
 }
 
 .form-group label {
@@ -202,7 +210,7 @@ body {
 
 .form-group input,
 .form-group select {
-  padding: 8px 10px;
+  padding: 9px 11px;
   border: 1px solid var(--border);
   border-radius: 8px;
   font-size: 0.88rem;
@@ -215,6 +223,84 @@ body {
 .form-group select:focus {
   outline: 2px solid rgba(15, 118, 110, 0.22);
   border-color: var(--primary);
+}
+
+/* OpenStreetMap Autocomplete Dropdown */
+.search-dropdown {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  margin-top: 4px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.14);
+  z-index: 1200;
+  max-height: 260px;
+  overflow-y: auto;
+  display: none;
+}
+
+.search-dropdown.open {
+  display: block;
+}
+
+.search-option {
+  padding: 9px 12px;
+  cursor: pointer;
+  border-bottom: 1px solid #f1f5f4;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.search-option:last-child {
+  border-bottom: none;
+}
+
+.search-option:hover,
+.search-option.active {
+  background: #f0fdfa;
+}
+
+.search-option-name {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.search-option-area {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.search-status-row {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.resolved-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #f0fdfa;
+  color: #0f766e;
+  border: 1px solid #99f6e4;
+  font-weight: 600;
+}
+
+.resolved-pill.error {
+  background: #fef2f2;
+  color: #b91c1c;
+  border-color: #fecaca;
 }
 
 .filter-bar {
@@ -512,6 +598,9 @@ body.popout-mode #map {
 }
 
 @media (max-width: 1024px) {
+  .form-grid {
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  }
   .windows-workspace {
     grid-template-columns: 1fr;
   }

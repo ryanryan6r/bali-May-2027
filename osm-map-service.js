@@ -1,9 +1,11 @@
 /**
- * Standalone OpenStreetMap (Leaflet) & Bali Route Estimator Service
- * ------------------------------------------------------------------
+ * Standalone OpenStreetMap (Leaflet + Nominatim) & Bali Route Estimator Service
+ * ------------------------------------------------------------------------------
  * Works 100% client-side with ZERO API keys required.
- * Provides interactive map plotting, click-to-pick coordinates,
- * and road-adjusted Haversine distance & expected Bali travel time.
+ * - Interactive map plotting via Leaflet + OpenStreetMap tiles
+ * - Auto-suggestions via OpenStreetMap Nominatim API
+ * - Reverse geocoding when clicking on the map
+ * - Road-adjusted Haversine distance & expected Bali travel time
  */
 window.OSMMapService = (function () {
   let map = null;
@@ -31,15 +33,103 @@ window.OSMMapService = (function () {
     markersLayer = L.layerGroup().addTo(map);
 
     if (typeof onMapClick === "function") {
-      map.on("click", (e) => {
-        onMapClick({
-          lat: Number(e.latlng.lat.toFixed(6)),
-          lng: Number(e.latlng.lng.toFixed(6))
-        });
+      map.on("click", async (e) => {
+        const lat = Number(e.latlng.lat.toFixed(6));
+        const lng = Number(e.latlng.lng.toFixed(6));
+        const placeName = await reverseGeocode(lat, lng);
+        onMapClick({ lat, lng, name: placeName });
       });
     }
 
     return map;
+  }
+
+  async function fetchNominatim(queryText, limit, useBaliBias) {
+    const cfg = window.APP_CONFIG || {};
+    const params = new URLSearchParams({
+      format: "jsonv2",
+      q: queryText,
+      limit: String(limit),
+      addressdetails: "1"
+    });
+
+    if (useBaliBias) {
+      params.set("countrycodes", cfg.OSM_SEARCH_COUNTRY_CODE || "id");
+      params.set("viewbox", cfg.OSM_BALI_VIEWBOX || "114.43,-8.90,115.75,-8.05");
+      params.set("bounded", "0");
+    }
+
+    const url = `https://nominatim.openstreetmap.org/search?${params.toString()}`;
+    const response = await fetch(url, {
+      headers: { Accept: "application/json" }
+    });
+
+    if (!response.ok) {
+      throw new Error(`OpenStreetMap search failed (${response.status})`);
+    }
+
+    const data = await response.json();
+    if (!Array.isArray(data)) return [];
+
+    return data.map((item) => {
+      const shortName = item.name || item.display_name.split(",")[0].trim();
+      const addr = item.address || {};
+      const areaParts = [
+        addr.suburb || addr.village || addr.town || addr.city_district || addr.city,
+        addr.county || addr.state
+      ].filter(Boolean);
+
+      return {
+        name: shortName,
+        displayName: item.display_name,
+        area: areaParts.join(", ") || "Bali, Indonesia",
+        lat: Number(parseFloat(item.lat).toFixed(6)),
+        lng: Number(parseFloat(item.lon).toFixed(6))
+      };
+    });
+  }
+
+  /**
+   * Search destinations using OpenStreetMap Nominatim API (no API key required).
+   * Tries Bali-biased search first, then falls back to broader search if needed.
+   */
+  async function searchDestination(query, limit = 6) {
+    const trimmed = String(query || "").trim();
+    if (!trimmed) return [];
+
+    const baliQuery = /bali|indonesia/i.test(trimmed) ? trimmed : `${trimmed}, Bali, Indonesia`;
+    let results = await fetchNominatim(baliQuery, limit, true);
+
+    if (results.length === 0) {
+      results = await fetchNominatim(trimmed, limit, true);
+    }
+    if (results.length === 0) {
+      results = await fetchNominatim(trimmed, limit, false);
+    }
+
+    return results;
+  }
+
+  async function reverseGeocode(lat, lng) {
+    try {
+      const params = new URLSearchParams({
+        format: "jsonv2",
+        lat: String(lat),
+        lon: String(lng),
+        zoom: "16",
+        addressdetails: "1"
+      });
+      const res = await fetch(`https://nominatim.openstreetmap.org/reverse?${params.toString()}`, {
+        headers: { Accept: "application/json" }
+      });
+      if (!res.ok) return `Pinned Location (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
+      const data = await res.json();
+      if (data && data.name) return data.name;
+      if (data && data.display_name) return data.display_name.split(",")[0].trim();
+    } catch (_err) {
+      // Ignore network errors
+    }
+    return `Pinned Location (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
   }
 
   function clearLayers() {
@@ -63,6 +153,18 @@ window.OSMMapService = (function () {
     return colors[type] || "#0f766e";
   }
 
+  function hasValidCoords(dest) {
+    return (
+      dest &&
+      dest.lat !== null &&
+      dest.lng !== null &&
+      dest.lat !== "" &&
+      dest.lng !== "" &&
+      !Number.isNaN(Number(dest.lat)) &&
+      !Number.isNaN(Number(dest.lng))
+    );
+  }
+
   function renderDestinations(destinations) {
     if (!map || !markersLayer) return;
     clearLayers();
@@ -72,10 +174,10 @@ window.OSMMapService = (function () {
     const latLngs = [];
 
     destinations.forEach((dest, index) => {
+      if (!hasValidCoords(dest)) return;
+
       const lat = Number(dest.lat);
       const lng = Number(dest.lng);
-      if (Number.isNaN(lat) || Number.isNaN(lng)) return;
-
       const coords = [lat, lng];
       latLngs.push(coords);
 
@@ -117,7 +219,7 @@ window.OSMMapService = (function () {
   }
 
   function focusDestination(dest) {
-    if (!map || !dest) return;
+    if (!map || !hasValidCoords(dest)) return;
     const lat = Number(dest.lat);
     const lng = Number(dest.lng);
     map.setView([lat, lng], 14, { animate: true });
@@ -131,9 +233,6 @@ window.OSMMapService = (function () {
     }
   }
 
-  /**
-   * Haversine straight-line distance in km
-   */
   function haversineKm(lat1, lng1, lat2, lng2) {
     const R = 6371;
     const dLat = ((lat2 - lat1) * Math.PI) / 180;
@@ -147,10 +246,6 @@ window.OSMMapService = (function () {
     return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   }
 
-  /**
-   * Estimates road distance and travel time in Bali without needing Google API.
-   * Uses a 1.35x road-winding factor and Bali average speeds (~25-34 km/h).
-   */
   async function calculateLegs(destinations) {
     if (!destinations || destinations.length === 0) return [];
 
@@ -160,13 +255,25 @@ window.OSMMapService = (function () {
         distanceText: "Start",
         durationMin: 0,
         durationText: "—",
-        source: "Estimated (Offline)"
+        source: "Estimated (OSM)"
       }
     ];
 
     for (let i = 1; i < destinations.length; i++) {
       const prev = destinations[i - 1];
       const curr = destinations[i];
+
+      if (!hasValidCoords(prev) || !hasValidCoords(curr)) {
+        legs.push({
+          distanceKm: 0,
+          distanceText: "Unpinned",
+          durationMin: 0,
+          durationText: "—",
+          source: "No coordinates"
+        });
+        continue;
+      }
+
       const straightKm = haversineKm(
         Number(prev.lat),
         Number(prev.lng),
@@ -174,7 +281,6 @@ window.OSMMapService = (function () {
         Number(curr.lng)
       );
 
-      // Bali roads wind around hills/coastlines; 1.35x approximates road distance
       const roadKm = Number((straightKm * 1.35).toFixed(1));
       const avgSpeedKmh = roadKm < 10 ? 24 : roadKm < 25 ? 30 : 35;
       const durationMin = Math.max(1, Math.round((roadKm / avgSpeedKmh) * 60));
@@ -184,7 +290,7 @@ window.OSMMapService = (function () {
         distanceText: `${roadKm} km`,
         durationMin,
         durationText: formatDuration(durationMin),
-        source: "Estimated (Offline)"
+        source: "Estimated (OSM)"
       });
     }
 
@@ -216,6 +322,8 @@ window.OSMMapService = (function () {
   return {
     name: "OpenStreetMap (No API Key)",
     initMap,
+    searchDestination,
+    reverseGeocode,
     renderDestinations,
     focusDestination,
     resize,
