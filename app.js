@@ -1,599 +1,449 @@
-/**
- * Bali Trip Itinerary Planner - Core Application
- * ----------------------------------------------
- * - Only Destination Name and Trip Date are required
- * - Auto-suggestions via OpenStreetMap Nominatim while typing
- * - Handles destination CRUD, type/date filtering, and localStorage persistence
- *   via the "Save Changes" button
- * - Syncs separate/pop-out Map and Itinerary Table windows in real time
- */
-(function () {
-  const STORAGE_KEY = "bali_itinerary_2027_v1";
-  const CHANNEL_NAME = "bali_itinerary_sync_v1";
-  const channel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel(CHANNEL_NAME) : null;
+"use strict";
 
-  const BALI_FALLBACK_PLACES = [
-    { name: "Ngurah Rai International Airport (DPS)", area: "Tuban, Badung, Bali", lat: -8.748169, lng: 115.167172 },
-    { name: "Seminyak Beach", area: "Seminyak, Badung, Bali", lat: -8.691306, lng: 115.154472 },
-    { name: "Potato Head Beach Club", area: "Seminyak, Badung, Bali", lat: -8.679786, lng: 115.149481 },
-    { name: "Tanah Lot Temple", area: "Tabanan, Bali", lat: -8.621213, lng: 115.086807 },
-    { name: "Sacred Monkey Forest Sanctuary, Ubud", area: "Ubud, Gianyar, Bali", lat: -8.519268, lng: 115.260634 },
-    { name: "Tegallalang Rice Terrace", area: "Tegallalang, Gianyar, Bali", lat: -8.431227, lng: 115.279263 },
-    { name: "Waterbom Bali", area: "Kuta, Badung, Bali", lat: -8.728551, lng: 115.169412 },
-    { name: "Tanjung Benoa Water Sports", area: "Tanjung Benoa, Badung, Bali", lat: -8.755679, lng: 115.221627 },
-    { name: "Kelingking Beach, Nusa Penida", area: "Nusa Penida, Klungkung, Bali", lat: -8.750966, lng: 115.473712 },
-    { name: "Uluwatu Temple", area: "Pecatu, Badung, Bali", lat: -8.829143, lng: 115.084907 },
-    { name: "Jimbaran Bay Seafood", area: "Jimbaran, Badung, Bali", lat: -8.779497, lng: 115.164207 },
-    { name: "Ubud Art Market", area: "Ubud, Gianyar, Bali", lat: -8.506757, lng: 115.262961 },
-    { name: "Mount Batur", area: "Kintamani, Bangli, Bali", lat: -8.242347, lng: 115.375252 },
-    { name: "Canggu Beach", area: "Canggu, Badung, Bali", lat: -8.659491, lng: 115.130124 },
-    { name: "Nusa Dua Beach", area: "Nusa Dua, Badung, Bali", lat: -8.800541, lng: 115.232346 }
-  ];
+/* Bali Itinerary Planner — core app (provider-agnostic).
+   Works completely without a Google API key: by default it uses the free
+   OpenStreetMap provider (map-provider-osm.js: Leaflet + Nominatim + OSRM).
+   The Google Maps implementation lives separately in
+   map-provider-google.js and is only loaded if USE_GOOGLE_MAPS is true in
+   config.js (with automatic fallback to OpenStreetMap if it fails).
+   State is saved in localStorage; export/import as JSON. */
 
-  const DEFAULT_ITINERARY = [
-    {
-      id: "dest-1",
-      day: "2027-05-12",
-      name: "Seminyak Beach",
-      area: "Seminyak, Badung, Bali",
-      type: "beach & relaxation",
-      lat: -8.691306,
-      lng: 115.154472,
-      notes: "Check-in & sunset walk"
-    },
-    {
-      id: "dest-2",
-      day: "2027-05-13",
-      name: "Tanah Lot Temple",
-      area: "Tabanan, Bali",
-      type: "sightseeing",
-      lat: -8.621213,
-      lng: 115.086807,
-      notes: "Coastal temple visit"
-    },
-    {
-      id: "dest-3",
-      day: "2027-05-14",
-      name: "Sacred Monkey Forest Sanctuary, Ubud",
-      area: "Ubud, Gianyar, Bali",
-      type: "sightseeing",
-      lat: -8.519268,
-      lng: 115.260634,
-      notes: "Morning nature walk"
-    },
-    {
-      id: "dest-4",
-      day: "2027-05-15",
-      name: "Tanjung Benoa Water Sports",
-      area: "Tanjung Benoa, Badung, Bali",
-      type: "water activities",
-      lat: -8.755679,
-      lng: 115.221627,
-      notes: "Parasailing & snorkeling"
-    },
-    {
-      id: "dest-5",
-      day: "2027-05-16",
-      name: "Jimbaran Bay Seafood",
-      area: "Jimbaran, Badung, Bali",
-      type: "restaurant",
-      lat: -8.779497,
-      lng: 115.164207,
-      notes: "Sunset seafood dinner"
+const STORAGE_KEY = "bali-itinerary-2027";
+const SAMPLE_PLACES = [
+  "Ngurah Rai International Airport, Bali",
+  "Tanjung Benoa Beach, Bali",
+  "Nusa Dua Beach, Bali",
+  "Garuda Wisnu Kencana Cultural Park, Bali",
+  "Padang Padang Beach, Bali",
+  "Uluwatu Temple, Bali",
+  "Jimbaran Bay, Bali",
+];
+
+let provider = null;
+let places = loadPlaces(); // [{name, address, lat, lng, placeId, day, type}]
+let typeFilter = "all";
+let suggestions = [];
+
+const TYPES = {
+  restaurant: { label: "Restaurant", icon: "🍽️" },
+  sightseeing: { label: "Sightseeing", icon: "📸" },
+  water: { label: "Water activities", icon: "🌊" },
+  stay: { label: "Stay / villa", icon: "🏡" },
+  shopping: { label: "Shopping", icon: "🛍️" },
+  other: { label: "Other", icon: "📌" },
+};
+
+// Guess a destination type from the provider's raw type tags + name keywords.
+function detectType(rawTypes, name) {
+  const t = rawTypes || [];
+  const n = (name || "").toLowerCase();
+  if (t.includes("restaurant")) return "restaurant";
+  if (t.includes("lodging") || /villa|hotel|resort/.test(n)) return "stay";
+  if (t.includes("store")) return "shopping";
+  if (/beach|surf|snorkel|dive|diving|water|rafting|jet ski|parasail|banana boat|sea walker|turtle/.test(n)) return "water";
+  if (t.includes("tourist_attraction")) return "sightseeing";
+  return "other";
+}
+function typeOf(p) { return TYPES[p.type] ? p.type : "other"; }
+
+const $ = (id) => document.getElementById(id);
+const els = {};
+
+document.addEventListener("DOMContentLoaded", async () => {
+  ["placeInput","daySelect","typeSelect","addBtn","modeSelect","trafficCheck","clearBtn","status",
+   "emptyMsg","countBadge","legs","matrix","summary","sampleBtn","exportBtn","importFile",
+   "typeFilters","destTable","suggestions","providerNote","saveBtn","saveState"].forEach((id) => (els[id] = $(id)));
+
+  els.addBtn.addEventListener("click", addFromInput);
+  els.placeInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); addFromInput(); }
+  });
+  els.placeInput.addEventListener("input", debounce(showSuggestions, 450));
+  document.addEventListener("click", (e) => {
+    if (!els.suggestions.contains(e.target) && e.target !== els.placeInput) hideSuggestions();
+  });
+  els.modeSelect.addEventListener("change", refresh);
+  els.trafficCheck.addEventListener("change", () => {
+    if (provider && provider.setTraffic) provider.setTraffic(els.trafficCheck.checked);
+    refresh();
+  });
+  els.clearBtn.addEventListener("click", () => {
+    if (!places.length || confirm("Remove all destinations?")) {
+      places = []; savePlaces(); refresh();
     }
-  ];
+  });
+  els.sampleBtn.addEventListener("click", loadSamples);
+  els.saveBtn.addEventListener("click", () => saveChanges(true));
+  window.addEventListener("beforeunload", () => saveChanges(false));
+  els.exportBtn.addEventListener("click", exportJson);
+  els.importFile.addEventListener("change", importJson);
 
-  let destinations = [];
-  let activeTypeFilter = "all";
-  let activeDayFilter = "all";
-  let hasUnsavedChanges = false;
-  let mapService = window.OSMMapService;
-  let selectedPlace = null;
-  let searchDebounceTimer = null;
-  let latestSearchId = 0;
+  renderList(); // table works even before the map loads
+  updateSaveState(places.length ? `Loaded ${places.length} saved destination(s)` : "");
+  provider = await pickProvider();
+  els.providerNote.textContent = `Map data: ${provider.name}` +
+    (provider.name === "OpenStreetMap" ? " (free, no API key)" : "");
+  els.trafficCheck.closest("label").style.display =
+    provider.setTraffic ? "" : "none"; // traffic estimate is Google-only
+  await provider.init("map", { onMapClick: addFromMapClick });
+  refresh();
+});
 
-  // DOM references
-  const form = document.getElementById("destination-form");
-  const nameInput = document.getElementById("dest-name");
-  const searchDropdown = document.getElementById("search-dropdown");
-  const searchStatusRow = document.getElementById("search-status-row");
-  const addDestBtn = document.getElementById("add-dest-btn");
-  const dayInput = document.getElementById("dest-day");
-  const typeInput = document.getElementById("dest-type");
-  const notesInput = document.getElementById("dest-notes");
-
-  const tbody = document.getElementById("itinerary-tbody");
-  const emptyState = document.getElementById("empty-state");
-  const saveBtn = document.getElementById("save-changes-btn");
-  const saveStatusEl = document.getElementById("save-status");
-  const resetSampleBtn = document.getElementById("reset-sample-btn");
-  const clearAllBtn = document.getElementById("clear-all-btn");
-  const dayFilterSelect = document.getElementById("day-filter");
-  const typeFilterPills = document.getElementById("type-filter-pills");
-  const engineBadge = document.getElementById("engine-badge");
-  const mapModePill = document.getElementById("map-mode-pill");
-  const tableCountPill = document.getElementById("table-count-pill");
-
-  const statStops = document.getElementById("stat-stops");
-  const statDistance = document.getElementById("stat-distance");
-  const statDuration = document.getElementById("stat-duration");
-
-  async function init() {
-    handlePopoutMode();
-    loadFromStorage();
-    await initActiveMapService();
-    bindEvents();
-    await refreshUI();
-  }
-
-  function handlePopoutMode() {
-    const params = new URLSearchParams(window.location.search);
-    const view = params.get("view");
-    if (view === "map" || view === "table") {
-      document.body.classList.add("popout-mode");
-      const mapWin = document.getElementById("map-window");
-      const tableWin = document.getElementById("table-window");
-      if (view === "map" && tableWin) tableWin.style.display = "none";
-      if (view === "table" && mapWin) mapWin.style.display = "none";
-
-      document.querySelectorAll('[data-action="popout"]').forEach((btn) => {
-        btn.style.display = "none";
-      });
-    }
-  }
-
-  function loadFromStorage() {
+async function pickProvider() {
+  if (window.USE_GOOGLE_MAPS) {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          destinations = parsed;
-          setSavedState(true, "Loaded from saved itinerary");
-          return;
-        }
+      await loadScript("map-provider-google.js");
+      const google = window.MapProviderGoogle;
+      // Probe init happens in the caller; if it throws there we cannot easily
+      // swap, so validate the key here and let init errors fall back below.
+      if (!window.GOOGLE_MAPS_API_KEY || window.GOOGLE_MAPS_API_KEY === "YOUR_GOOGLE_MAPS_API_KEY") {
+        throw new Error("no key");
       }
-    } catch (err) {
-      console.warn("Could not read saved itinerary:", err);
-    }
-    destinations = DEFAULT_ITINERARY.map((d) => ({ ...d }));
-    setSavedState(true, "Sample itinerary loaded");
-  }
-
-  function saveToStorage() {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(destinations));
-      const timeStr = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-      setSavedState(true, `Saved at ${timeStr}`);
-      broadcastSync();
-    } catch (err) {
-      alert("Failed to save to browser storage: " + err.message);
+      return wrapWithFallback(google);
+    } catch (e) {
+      setStatus("Google Maps unavailable — using OpenStreetMap instead.", false);
     }
   }
+  return window.MapProviderOSM;
+}
 
-  function setSavedState(isSaved, label) {
-    hasUnsavedChanges = !isSaved;
-    if (isSaved) {
-      saveStatusEl.className = "save-status saved";
-      saveStatusEl.textContent = label || "All changes saved";
-    } else {
-      saveStatusEl.className = "save-status unsaved";
-      saveStatusEl.textContent = label || "Unsaved changes — click Save Changes";
-    }
-  }
-
-  function broadcastSync() {
-    if (channel) {
-      channel.postMessage({
-        type: "SYNC_STATE",
-        destinations,
-        activeTypeFilter,
-        activeDayFilter
-      });
-    }
-  }
-
-  async function initActiveMapService() {
-    const cfg = window.APP_CONFIG || {};
-    const mapContainer = document.getElementById("map");
-    if (!mapContainer) return;
-
-    const onMapClick = (info) => {
-      selectedPlace = {
-        name: info.name || "Pinned Bali Location",
-        area: "Selected on map",
-        lat: info.lat,
-        lng: info.lng
-      };
-      nameInput.value = selectedPlace.name;
-      closeDropdown();
-      setSearchStatus(`Pinned on map: ${selectedPlace.name}`, "resolved");
-    };
-
-    if (cfg.USE_GOOGLE_MAPS && cfg.GOOGLE_MAPS_API_KEY && window.GoogleMapsService) {
-      try {
-        await window.GoogleMapsService.loadSDK(cfg.GOOGLE_MAPS_API_KEY);
-        window.GoogleMapsService.initMap(mapContainer, cfg.DEFAULT_CENTER, cfg.DEFAULT_ZOOM, onMapClick);
-        mapService = window.GoogleMapsService;
-        engineBadge.textContent = "Map: Google Maps API";
-        mapModePill.textContent = "Google Maps";
-        return;
-      } catch (err) {
-        console.warn("Google Maps failed to initialize, falling back to OpenStreetMap:", err);
+// If Google init fails at runtime, transparently switch to OpenStreetMap.
+function wrapWithFallback(google) {
+  const osm = window.MapProviderOSM;
+  let active = google;
+  return {
+    get name() { return active.name; },
+    setTraffic: (v) => active.setTraffic && active.setTraffic(v),
+    async init(el, cb) {
+      try { await google.init(el, cb); }
+      catch (e) {
+        active = osm;
+        els.providerNote.textContent = "Map data: OpenStreetMap (free, no API key)";
+        els.trafficCheck.closest("label").style.display = "none";
+        setStatus("Google Maps failed to load — using OpenStreetMap instead.", false);
+        await osm.init(el, cb);
       }
-    }
+    },
+    renderMarkers: (...a) => active.renderMarkers(...a),
+    drawRoute: (...a) => active.drawRoute(...a),
+    clearRoute: () => active.clearRoute(),
+    matrix: (...a) => active.matrix(...a),
+    search: (...a) => active.search(...a),
+    reverse: (...a) => active.reverse(...a),
+    panTo: (...a) => active.panTo(...a),
+  };
+}
 
-    mapService = window.OSMMapService;
-    mapService.initMap(mapContainer, cfg.DEFAULT_CENTER, cfg.DEFAULT_ZOOM, onMapClick);
-    engineBadge.textContent = "Map & Search: OpenStreetMap";
-    mapModePill.textContent = "OpenStreetMap";
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = src; s.onload = resolve; s.onerror = reject;
+    document.head.appendChild(s);
+  });
+}
+
+/* ---------- adding / editing places ---------- */
+
+async function showSuggestions() {
+  const q = els.placeInput.value.trim();
+  if (q.length < 3 || !provider) { hideSuggestions(); return; }
+  try {
+    suggestions = await provider.search(q);
+  } catch (e) { suggestions = []; }
+  if (!suggestions.length) { hideSuggestions(); return; }
+  els.suggestions.innerHTML = "";
+  suggestions.forEach((s) => {
+    const li = document.createElement("li");
+    li.innerHTML = `<strong>${escapeHtml(s.name)}</strong><br><span class="place-meta">${escapeHtml(s.address)}</span>`;
+    li.onclick = () => { addPlace(s); els.placeInput.value = ""; hideSuggestions(); };
+    els.suggestions.appendChild(li);
+  });
+  els.suggestions.hidden = false;
+}
+function hideSuggestions() { els.suggestions.hidden = true; }
+
+async function addFromInput() {
+  const query = els.placeInput.value.trim();
+  if (!query) { setStatus("Type a destination first.", true); return; }
+  if (!provider) { setStatus("Map is still loading…", true); return; }
+  hideSuggestions();
+  setStatus(`Looking up “${query}”…`);
+  let results = [];
+  try { results = await provider.search(query); } catch (e) { /* handled below */ }
+  if (!results.length) {
+    setStatus(`Couldn't find “${query}” in Bali. Try a more specific name.`, true);
+    return;
   }
+  addPlace({ ...results[0], name: query });
+  els.placeInput.value = "";
+}
 
-  async function searchPlaces(query) {
-    const trimmed = String(query || "").trim();
-    if (!trimmed) return [];
+async function addFromMapClick(lat, lng) {
+  let found = null;
+  try { found = await provider.reverse(lat, lng); } catch (e) { /* pin fallback */ }
+  addPlace(found || {
+    name: `Dropped pin (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
+    address: "", lat, lng, placeId: null, detectedTypeRaw: [],
+  });
+}
 
-    const qLower = trimmed.toLowerCase();
-    const localMatches = BALI_FALLBACK_PLACES.filter((p) =>
-      p.name.toLowerCase().includes(qLower) || p.area.toLowerCase().includes(qLower)
-    );
+function addPlace(p) {
+  const chosen = els.typeSelect.value;
+  const type = chosen !== "auto" ? chosen : detectType(p.detectedTypeRaw, p.name);
+  const { detectedTypeRaw, ...rest } = p;
+  places.push({ ...rest, day: els.daySelect.value, type });
+  savePlaces();
+  setStatus(`Added ${p.name} (${TYPES[type].label}).`);
+  refresh();
+}
 
+async function loadSamples() {
+  if (!provider) { setStatus("Map is still loading…", true); return; }
+  setStatus("Loading sample places…");
+  for (const q of SAMPLE_PLACES) {
     try {
-      const osmResults = await window.OSMMapService.searchDestination(trimmed, 6);
-      if (osmResults.length > 0) {
-        // Merge unique local matches first if any, then live OpenStreetMap results
-        const seen = new Set(osmResults.map((r) => r.name.toLowerCase()));
-        const merged = [...osmResults];
-        localMatches.forEach((lm) => {
-          if (!seen.has(lm.name.toLowerCase())) merged.push(lm);
+      const r = await provider.search(q);
+      if (r[0]) {
+        const { detectedTypeRaw, ...rest } = r[0];
+        places.push({
+          ...rest, name: q.split(",")[0], day: els.daySelect.value,
+          type: detectType(detectedTypeRaw, q),
         });
-        return merged.slice(0, 7);
       }
-    } catch (err) {
-      console.warn("Nominatim search error, using local Bali index:", err);
-    }
-
-    return localMatches;
+    } catch (e) { /* skip */ }
+    await sleep(1100); // be polite to the free Nominatim service
   }
+  savePlaces();
+  setStatus("Sample places loaded — reorder or delete as you like.");
+  refresh();
+}
 
-  function renderDropdown(results) {
-    searchDropdown.innerHTML = "";
-    if (!results || results.length === 0) {
-      closeDropdown();
-      return;
-    }
+function movePlace(i, delta) {
+  const j = i + delta;
+  if (j < 0 || j >= places.length) return;
+  [places[i], places[j]] = [places[j], places[i]];
+  savePlaces(); refresh();
+}
+function removePlace(i) { places.splice(i, 1); savePlaces(); refresh(); }
 
-    results.forEach((place) => {
-      const item = document.createElement("div");
-      item.className = "search-option";
-      item.setAttribute("role", "option");
-      item.innerHTML = `
-        <span class="search-option-name">${escapeHtml(place.name)}</span>
-        <span class="search-option-area">${escapeHtml(place.area || "Bali, Indonesia")}</span>
-      `;
-      item.addEventListener("mousedown", (e) => {
-        e.preventDefault();
-        selectPlace(place);
-      });
-      searchDropdown.appendChild(item);
-    });
+/* ---------- rendering ---------- */
 
-    searchDropdown.classList.add("open");
-  }
+async function refresh() {
+  renderList();
+  if (!provider) return;
+  provider.renderMarkers(places, typeFilter, typeOf, TYPES, formatDay, escapeHtml);
+  await Promise.all([renderRouteAndLegs(), renderMatrix()]);
+}
 
-  function selectPlace(place) {
-    selectedPlace = place;
-    nameInput.value = place.name;
-    closeDropdown();
-    setSearchStatus(`Selected: ${place.name} (${place.area || "Bali"})`, "resolved");
-  }
+function renderList() {
+  els.countBadge.textContent = places.length;
+  els.emptyMsg.style.display = places.length ? "none" : "block";
+  renderTypeFilters();
+  renderDestTable();
+}
 
-  function closeDropdown() {
-    searchDropdown.classList.remove("open");
-  }
-
-  function setSearchStatus(message, mode = "default") {
-    if (!searchStatusRow) return;
-    if (mode === "resolved") {
-      searchStatusRow.innerHTML = `<span class="resolved-pill">${escapeHtml(message)}</span>`;
-    } else if (mode === "error") {
-      searchStatusRow.innerHTML = `<span class="resolved-pill error">${escapeHtml(message)}</span>`;
-    } else {
-      searchStatusRow.innerHTML = `<span>${escapeHtml(message)}</span>`;
-    }
-  }
-
-  function getFilteredDestinations() {
-    return destinations.filter((d) => {
-      const matchesType = activeTypeFilter === "all" || d.type === activeTypeFilter;
-      const matchesDay = activeDayFilter === "all" || d.day === activeDayFilter;
-      return matchesType && matchesDay;
-    });
-  }
-
-  async function refreshUI() {
-    const filtered = getFilteredDestinations();
-    const legs = await mapService.calculateLegs(filtered);
-
-    renderTable(filtered, legs);
-    mapService.renderDestinations(filtered);
-    updateStats(filtered, legs);
-  }
-
-  function renderTable(filtered, legs) {
-    tbody.innerHTML = "";
-    tableCountPill.textContent = `${filtered.length} destination${filtered.length === 1 ? "" : "s"}`;
-
-    if (filtered.length === 0) {
-      emptyState.style.display = "block";
-      return;
-    }
-    emptyState.style.display = "none";
-
-    filtered.forEach((dest, idx) => {
-      const leg = legs[idx] || { distanceText: "—", durationText: "—" };
-      const tr = document.createElement("tr");
-      const typeClass = "type-" + dest.type.replace(/[^a-z0-9]+/g, "-");
-      const hasCoords = dest.lat !== null && dest.lng !== null && !Number.isNaN(Number(dest.lat));
-
-      tr.innerHTML = `
-        <td><span class="order-badge">${idx + 1}</span></td>
-        <td>${formatDateLabel(dest.day)}</td>
-        <td>
-          <strong>${escapeHtml(dest.name)}</strong>
-          ${dest.area ? `<div style="font-size:0.75rem;color:var(--text-muted);">${escapeHtml(dest.area)}</div>` : ""}
-        </td>
-        <td><span class="type-badge ${typeClass}">${escapeHtml(dest.type)}</span></td>
-        <td>${escapeHtml(leg.distanceText)}</td>
-        <td>
-          <span>${escapeHtml(leg.durationText)}</span>
-          ${idx > 0 ? `<div style="font-size:0.7rem;color:var(--text-muted);">${escapeHtml(leg.source)}</div>` : ""}
-        </td>
-        <td>${escapeHtml(dest.notes || "—")}</td>
-        <td>
-          <div class="row-actions">
-            <button class="btn btn-secondary btn-sm" data-row-action="focus" data-id="${dest.id}" title="Show on map" type="button" ${hasCoords ? "" : "disabled"}>Map</button>
-            <button class="btn btn-secondary btn-sm" data-row-action="up" data-id="${dest.id}" title="Move up" type="button">↑</button>
-            <button class="btn btn-secondary btn-sm" data-row-action="down" data-id="${dest.id}" title="Move down" type="button">↓</button>
-            <button class="btn btn-secondary btn-sm" data-row-action="delete" data-id="${dest.id}" title="Remove" style="color:var(--danger);" type="button">✕</button>
-          </div>
-        </td>
-      `;
-
-      tbody.appendChild(tr);
-    });
-  }
-
-  function updateStats(filtered, legs) {
-    statStops.textContent = String(filtered.length);
-    const totalKm = legs.reduce((sum, leg) => sum + (Number(leg.distanceKm) || 0), 0);
-    const totalMin = legs.reduce((sum, leg) => sum + (Number(leg.durationMin) || 0), 0);
-
-    statDistance.textContent = `${totalKm.toFixed(1)} km`;
-    if (totalMin < 60) {
-      statDuration.textContent = `${totalMin} min`;
-    } else {
-      const h = Math.floor(totalMin / 60);
-      const m = totalMin % 60;
-      statDuration.textContent = m === 0 ? `${h} hr` : `${h} hr ${m} min`;
-    }
-  }
-
-  function bindEvents() {
-    nameInput.addEventListener("input", () => {
-      selectedPlace = null;
-      const query = nameInput.value.trim();
-
-      if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
-
-      if (query.length < 2) {
-        closeDropdown();
-        setSearchStatus("Type a destination name for live OpenStreetMap suggestions (no coordinates or API key needed).");
-        return;
-      }
-
-      setSearchStatus(`Searching OpenStreetMap for "${query}"...`);
-      const searchId = ++latestSearchId;
-
-      searchDebounceTimer = setTimeout(async () => {
-        const results = await searchPlaces(query);
-        if (searchId !== latestSearchId) return;
-
-        if (results.length > 0) {
-          renderDropdown(results);
-          setSearchStatus(`Found ${results.length} OpenStreetMap suggestion${results.length === 1 ? "" : "s"} — select one or click Add Destination.`);
-        } else {
-          closeDropdown();
-          setSearchStatus(`No OpenStreetMap suggestion for "${query}" yet — you can still add it by name.`);
-        }
-      }, 300);
-    });
-
-    nameInput.addEventListener("blur", () => {
-      setTimeout(closeDropdown, 150);
-    });
-
-    form.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const typedName = nameInput.value.trim();
-      if (!typedName) return;
-
-      let placeToAdd = selectedPlace;
-
-      // Auto-search OpenStreetMap if user didn't click a dropdown suggestion
-      if (!placeToAdd) {
-        addDestBtn.disabled = true;
-        addDestBtn.textContent = "Searching...";
-        setSearchStatus(`Searching OpenStreetMap for "${typedName}"...`);
-
-        const results = await searchPlaces(typedName);
-        addDestBtn.disabled = false;
-        addDestBtn.textContent = "+ Add Destination";
-
-        if (results && results.length > 0) {
-          placeToAdd = results[0];
-        } else {
-          // Still allow adding with just Destination Name & Date
-          placeToAdd = {
-            name: typedName,
-            area: "Unpinned location",
-            lat: null,
-            lng: null
-          };
-        }
-      }
-
-      destinations.push({
-        id: "dest-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
-        day: dayInput.value,
-        name: placeToAdd.name || typedName,
-        area: placeToAdd.area || "",
-        type: typeInput.value || "sightseeing",
-        lat: placeToAdd.lat,
-        lng: placeToAdd.lng,
-        notes: notesInput.value.trim()
-      });
-
-      selectedPlace = null;
-      form.reset();
-      closeDropdown();
-      setSearchStatus(
-        placeToAdd.lat !== null
-          ? `Added "${placeToAdd.name}" (${placeToAdd.area || "Bali"}) to your itinerary.`
-          : `Added "${placeToAdd.name}" to your itinerary (no map coordinates found).`,
-        "resolved"
-      );
-      setSavedState(false);
-      broadcastSync();
-      await refreshUI();
-    });
-
-    saveBtn.addEventListener("click", () => {
-      saveToStorage();
-    });
-
-    resetSampleBtn.addEventListener("click", async () => {
-      destinations = DEFAULT_ITINERARY.map((d) => ({ ...d }));
-      setSavedState(false, "Sample loaded — click Save Changes to keep");
-      broadcastSync();
-      await refreshUI();
-    });
-
-    clearAllBtn.addEventListener("click", async () => {
-      if (destinations.length === 0) return;
-      destinations = [];
-      setSavedState(false, "Cleared — click Save Changes to persist");
-      broadcastSync();
-      await refreshUI();
-    });
-
-    typeFilterPills.addEventListener("click", async (e) => {
-      const btn = e.target.closest(".filter-pill");
-      if (!btn) return;
-      typeFilterPills.querySelectorAll(".filter-pill").forEach((p) => p.classList.remove("active"));
-      btn.classList.add("active");
-      activeTypeFilter = btn.dataset.type;
-      broadcastSync();
-      await refreshUI();
-    });
-
-    dayFilterSelect.addEventListener("change", async () => {
-      activeDayFilter = dayFilterSelect.value;
-      broadcastSync();
-      await refreshUI();
-    });
-
-    tbody.addEventListener("click", async (e) => {
-      const btn = e.target.closest("[data-row-action]");
-      if (!btn) return;
-      const action = btn.dataset.rowAction;
-      const id = btn.dataset.id;
-      const idx = destinations.findIndex((d) => d.id === id);
-      if (idx === -1) return;
-
-      if (action === "focus") {
-        mapService.focusDestination(destinations[idx]);
-        return;
-      }
-
-      if (action === "delete") {
-        destinations.splice(idx, 1);
-      } else if (action === "up" && idx > 0) {
-        [destinations[idx - 1], destinations[idx]] = [destinations[idx], destinations[idx - 1]];
-      } else if (action === "down" && idx < destinations.length - 1) {
-        [destinations[idx], destinations[idx + 1]] = [destinations[idx + 1], destinations[idx]];
-      }
-
-      setSavedState(false);
-      broadcastSync();
-      await refreshUI();
-    });
-
-    document.querySelectorAll(".window-btn").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const action = btn.dataset.action;
-        if (action === "popout") {
-          const view = btn.dataset.view;
-          const url = `${window.location.pathname}?view=${encodeURIComponent(view)}`;
-          window.open(url, `bali_${view}_window`, "width=1050,height=740,resizable=yes,scrollbars=yes");
-          return;
-        }
-
-        const targetWin = document.getElementById(btn.dataset.target);
-        if (!targetWin) return;
-
-        if (action === "minimize") {
-          targetWin.classList.toggle("minimized");
-          targetWin.classList.remove("maximized");
-          btn.textContent = targetWin.classList.contains("minimized") ? "Restore" : "Minimize";
-        } else if (action === "maximize") {
-          targetWin.classList.toggle("maximized");
-          targetWin.classList.remove("minimized");
-          btn.textContent = targetWin.classList.contains("maximized") ? "Restore" : "Maximize";
-        }
-
-        mapService.resize();
-      });
-    });
-
-    if (channel) {
-      channel.onmessage = async (event) => {
-        if (event.data && event.data.type === "SYNC_STATE") {
-          destinations = event.data.destinations || [];
-          activeTypeFilter = event.data.activeTypeFilter || "all";
-          activeDayFilter = event.data.activeDayFilter || "all";
-          await refreshUI();
-        }
-      };
-    }
-
-    window.addEventListener("beforeunload", (e) => {
-      if (hasUnsavedChanges) {
-        e.preventDefault();
-        e.returnValue = "";
-      }
-    });
-  }
-
-  function formatDateLabel(iso) {
-    const map = {
-      "2027-05-12": "12 May",
-      "2027-05-13": "13 May",
-      "2027-05-14": "14 May",
-      "2027-05-15": "15 May",
-      "2027-05-16": "16 May",
-      "2027-05-17": "17 May"
+function renderTypeFilters() {
+  const counts = { all: places.length };
+  places.forEach((p) => { counts[typeOf(p)] = (counts[typeOf(p)] || 0) + 1; });
+  const chips = [{ key: "all", label: "All", icon: "🗂️" },
+                 ...Object.entries(TYPES).map(([key, v]) => ({ key, ...v }))];
+  els.typeFilters.innerHTML = "";
+  chips.forEach(({ key, label, icon }) => {
+    if (key !== "all" && !counts[key]) return;
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = `${icon} ${label} (${counts[key] || 0})`;
+    b.className = typeFilter === key ? "active" : "";
+    b.onclick = () => {
+      typeFilter = key; renderList();
+      if (provider) provider.renderMarkers(places, typeFilter, typeOf, TYPES, formatDay, escapeHtml);
     };
-    return map[iso] || iso;
-  }
+    els.typeFilters.appendChild(b);
+  });
+}
 
-  function escapeHtml(str) {
-    return String(str || "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
-  }
+function renderDestTable() {
+  const rows = places.map((p, i) => ({ p, i }))
+    .filter(({ p }) => typeFilter === "all" || typeOf(p) === typeFilter);
+  if (!places.length) { els.destTable.innerHTML = ""; return; }
+  let html = "<tr><th>#</th><th>Destination</th><th>Type</th><th>Day</th><th></th></tr>";
+  if (!rows.length) html += `<tr><td colspan="5">No ${TYPES[typeFilter].label.toLowerCase()} destinations yet.</td></tr>`;
+  rows.forEach(({ p, i }) => {
+    const t = TYPES[typeOf(p)];
+    html += `<tr data-i="${i}">
+      <td><span class="pin">${i + 1}</span></td>
+      <td><strong>${escapeHtml(p.name)}</strong><br><span class="place-meta">${escapeHtml(p.address || "")}</span></td>
+      <td><span class="type-badge type-${typeOf(p)}">${t.icon} ${t.label}</span></td>
+      <td>${formatDay(p.day)}</td>
+      <td class="row-actions">
+        <button title="Move up" data-act="up">↑</button>
+        <button title="Move down" data-act="down">↓</button>
+        <button title="Remove" data-act="del">✕</button>
+      </td></tr>`;
+  });
+  els.destTable.innerHTML = html;
+  els.destTable.querySelectorAll("tr[data-i]").forEach((tr) => {
+    const i = Number(tr.dataset.i);
+    tr.querySelector('[data-act="up"]').onclick = (e) => { e.stopPropagation(); movePlace(i, -1); };
+    tr.querySelector('[data-act="down"]').onclick = (e) => { e.stopPropagation(); movePlace(i, 1); };
+    tr.querySelector('[data-act="del"]').onclick = (e) => { e.stopPropagation(); removePlace(i); };
+    tr.onclick = () => provider && provider.panTo(places[i].lat, places[i].lng);
+  });
+}
 
-  document.addEventListener("DOMContentLoaded", init);
-})();
+async function renderRouteAndLegs() {
+  els.legs.innerHTML = "";
+  els.summary.innerHTML = "";
+  if (places.length < 2) {
+    provider.clearRoute();
+    if (places.length === 1) els.legs.innerHTML = '<p class="hint">Add at least one more destination to see distances.</p>';
+    return;
+  }
+  let legs = null;
+  try { legs = await provider.drawRoute(places, els.modeSelect.value); } catch (e) { /* below */ }
+  if (!legs) {
+    els.legs.innerHTML = `<p class="hint">No ${els.modeSelect.value.toLowerCase()} route found between these places.</p>`;
+    return;
+  }
+  let totalMeters = 0, totalSeconds = 0;
+  legs.forEach((leg, i) => {
+    totalMeters += leg.meters; totalSeconds += leg.seconds;
+    const div = document.createElement("div");
+    div.className = "leg";
+    div.innerHTML = `<span>${i + 1}. ${escapeHtml(places[i].name)} → ${i + 2}. ${escapeHtml(places[i + 1].name)}</span>
+                     <span class="nums">${formatDistance(leg.meters)} · ${formatDuration(leg.seconds)}</span>`;
+    els.legs.appendChild(div);
+  });
+  els.summary.innerHTML =
+    `Whole route: <strong>${formatDistance(totalMeters)}</strong> · ` +
+    `<strong>${formatDuration(totalSeconds)}</strong> of travel ` +
+    `(${els.modeSelect.options[els.modeSelect.selectedIndex].textContent.trim()}).`;
+}
+
+async function renderMatrix() {
+  els.matrix.innerHTML = "";
+  if (places.length < 2) return;
+  let m = null;
+  try { m = await provider.matrix(places, els.modeSelect.value); } catch (e) { /* below */ }
+  if (!m) {
+    els.matrix.innerHTML = "<tr><td>Distance matrix unavailable right now.</td></tr>";
+    return;
+  }
+  let html = "<tr><th>From \\ To</th>" +
+    places.map((p, i) => `<th>${i + 1}. ${escapeHtml(shortName(p.name))}</th>`).join("") + "</tr>";
+  places.forEach((p, i) => {
+    html += `<tr><th>${i + 1}. ${escapeHtml(shortName(p.name))}</th>`;
+    places.forEach((q, j) => {
+      if (i === j) html += '<td class="diag">—</td>';
+      else if (m.distances[i][j] != null && m.durations[i][j] != null) {
+        html += `<td>${formatDistance(m.distances[i][j])}<br>${formatDuration(m.durations[i][j])}</td>`;
+      } else html += "<td>n/a</td>";
+    });
+    html += "</tr>";
+  });
+  els.matrix.innerHTML = html;
+}
+
+/* ---------- storage / import / export ---------- */
+
+function loadPlaces() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(STORAGE_KEY + "-backup");
+    const data = raw ? JSON.parse(raw) : [];
+    return Array.isArray(data) ? data : [];
+  } catch { return []; }
+}
+
+// Every change autosaves immediately; the Save button forces a verified
+// write (write, then read back and compare) so the user can confirm their
+// destinations will survive a reload.
+let saveTimer = null;
+function savePlaces() {
+  updateSaveState("Unsaved changes…", true);
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => saveChanges(false), 250);
+}
+function saveChanges(explicit) {
+  const payload = JSON.stringify(places);
+  try {
+    localStorage.setItem(STORAGE_KEY, payload);
+    localStorage.setItem(STORAGE_KEY + "-backup", payload);
+    const readBack = localStorage.getItem(STORAGE_KEY);
+    if (readBack !== payload) throw new Error("read-back mismatch");
+    const time = new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    updateSaveState(`✓ Saved ${places.length} destination(s) at ${time}`);
+    if (explicit) setStatus(`Saved. Your ${places.length} destination(s) will still be here after reloading.`);
+    return true;
+  } catch (e) {
+    updateSaveState("⚠️ Could not save in this browser", true);
+    if (explicit) {
+      setStatus("Saving failed — this browser is blocking site storage (e.g. private/incognito mode). " +
+                "Use Export JSON to keep a copy, or open the site in a normal window.", true);
+    }
+    return false;
+  }
+}
+function updateSaveState(text, unsaved) {
+  if (!els.saveState) return;
+  els.saveState.textContent = text;
+  els.saveState.className = "save-state" + (unsaved ? " unsaved" : "");
+  if (els.saveBtn) els.saveBtn.classList.toggle("dirty", !!unsaved);
+}
+
+function exportJson() {
+  const blob = new Blob([JSON.stringify(places, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "bali-itinerary.json";
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+function importJson(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  file.text().then((text) => {
+    try {
+      const data = JSON.parse(text);
+      if (!Array.isArray(data) || data.some((p) => typeof p.lat !== "number" || typeof p.lng !== "number")) {
+        throw new Error("bad format");
+      }
+      places = data;
+      savePlaces(); refresh();
+      setStatus(`Imported ${places.length} destinations.`);
+    } catch {
+      setStatus("That file isn't a valid itinerary JSON export.", true);
+    }
+    e.target.value = "";
+  });
+}
+
+/* ---------- helpers ---------- */
+
+function setStatus(msg, isError) {
+  els.status.textContent = msg;
+  els.status.className = isError ? "error" : "";
+}
+function formatDay(iso) {
+  if (!iso) return "";
+  return new Date(iso + "T00:00:00").toLocaleDateString("en-GB", {
+    weekday: "short", day: "numeric", month: "short",
+  });
+}
+function formatDistance(meters) {
+  return meters < 1000 ? `${Math.round(meters)} m` : `${(meters / 1000).toFixed(1)} km`;
+}
+function formatDuration(seconds) {
+  const mins = Math.round(seconds / 60);
+  const h = Math.floor(mins / 60), m = mins % 60;
+  return h ? `${h} hr ${m} min` : `${m} min`;
+}
+function shortName(name) { return name.length > 26 ? name.slice(0, 25) + "…" : name; }
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+function debounce(fn, ms) {
+  let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
+}
+function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
