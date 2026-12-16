@@ -4,7 +4,6 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>Bali Itinerary Planner — 12–17 May 2027</title>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
 <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -23,10 +22,7 @@
   <section class="panel controls">
     <h2>Add a destination</h2>
     <div class="add-row">
-      <span class="search-wrap">
-        <input id="placeInput" type="text" placeholder="Search a place in Bali, e.g. Uluwatu Temple" autocomplete="off" />
-        <ul id="suggestions" hidden></ul>
-      </span>
+      <input id="placeInput" type="text" placeholder="Search a place in Bali, e.g. Uluwatu Temple" autocomplete="off" />
       <select id="daySelect" aria-label="Day">
         <option value="2027-05-12">Wed 12 May</option>
         <option value="2027-05-13">Thu 13 May</option>
@@ -34,15 +30,6 @@
         <option value="2027-05-15">Sat 15 May</option>
         <option value="2027-05-16">Sun 16 May</option>
         <option value="2027-05-17">Mon 17 May</option>
-      </select>
-      <select id="typeSelect" aria-label="Destination type">
-        <option value="auto" selected>🏷️ Type: auto-detect</option>
-        <option value="restaurant">🍽️ Restaurant</option>
-        <option value="sightseeing">📸 Sightseeing</option>
-        <option value="water">🌊 Water activities</option>
-        <option value="stay">🏡 Stay / villa</option>
-        <option value="shopping">🛍️ Shopping</option>
-        <option value="other">📌 Other</option>
       </select>
       <button id="addBtn" type="button" class="primary">Add</button>
     </div>
@@ -53,6 +40,7 @@
           <option value="DRIVING" selected>🚗 Driving</option>
           <option value="WALKING">🚶 Walking</option>
           <option value="BICYCLING">🚲 Cycling</option>
+          <option value="TRANSIT">🚌 Transit</option>
         </select>
       </label>
       <label class="checkbox"><input id="trafficCheck" type="checkbox" checked /> Use live traffic estimate (driving)</label>
@@ -60,9 +48,7 @@
     </div>
     <div id="status" role="status"></div>
     <h2>Your destinations <span id="countBadge" class="badge">0</span></h2>
-    <div class="filter-row" id="typeFilters" role="group" aria-label="Filter by destination type"></div>
-    <div class="table-wrap"><table id="destTable"></table></div>
-    <ol id="placeList" hidden></ol>
+    <ol id="placeList"></ol>
     <p id="emptyMsg" class="hint">No destinations yet. Add your villa first, then the places you want to visit.</p>
     <h2>Leg by leg (in list order)</h2>
     <div id="legs"></div>
@@ -75,13 +61,9 @@
   </section>
 </main>
 <footer>
-  <p><span id="providerNote">Map data: OpenStreetMap (free, no API key)</span>. Distances and travel times are estimates.</p>
+  <p>Distances and travel times come from Google Maps (Directions &amp; Distance Matrix). Times are estimates and change with traffic.</p>
 </footer>
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="config.js"></script>
-<script src="map-provider-osm.js"></script>
-<!-- map-provider-google.js is intentionally NOT loaded here: the site works
-     fully without Google. app.js loads it only if USE_GOOGLE_MAPS is true. -->
 <script src="app.js"></script>
 </body>
 </html>

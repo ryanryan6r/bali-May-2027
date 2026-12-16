@@ -1,40 +1,50 @@
 # Bali Itinerary Planner (12–17 May 2027)
 
-A small static website for planning a Bali trip. **It works completely
-without any Google API key** — by default everything runs on free
-OpenStreetMap data. The Google Maps code is kept in a separate file for
-future use and is not loaded unless you switch it on.
+A small static website for planning a Bali trip. Add destinations (search with
+Google Places autocomplete, type a name, or click the map), assign each one a
+day, reorder them, and the site shows:
 
-Add destinations (search with suggestions, type a name, or click the map),
-assign each one a day and a type, reorder them, and the site shows:
-
-- a table of all your destinations, filterable by type (restaurant,
-  sightseeing, water activities, stay/villa, shopping, other) — types are
-  auto-detected or chosen by you when adding;
-- an interactive map with numbered markers and the route drawn through your
-  destinations in list order;
-- leg-by-leg distance and expected travel time between consecutive stops;
-- a distance/time matrix between every pair of destinations;
-- driving / walking / cycling modes;
+- an interactive Google Map with numbered markers and the route drawn through
+  your destinations in list order;
+- leg-by-leg distance and expected travel time between consecutive stops
+  (Directions API, with optional live-traffic estimate for driving);
+- a distance/time matrix between every pair of destinations
+  (Distance Matrix API);
+- driving / walking / cycling / transit modes;
 - saving in your browser (localStorage) plus JSON export/import.
 
-No build step and no backend.
+No build step and no backend — just `index.html`, `style.css`, `app.js`,
+and `config.js`.
 
-## Files
+## 1. Get a Google Maps API key
 
-| File | Purpose |
-|---|---|
-| `index.html` | Page structure (loads Leaflet from CDN) |
-| `style.css` | Styling |
-| `app.js` | Core app — provider-agnostic, no Google code |
-| `map-provider-osm.js` | **Default provider**: Leaflet + OpenStreetMap tiles, Nominatim search, OSRM routing. No key needed. |
-| `map-provider-google.js` | Optional Google Maps provider, kept for future use. Not loaded unless enabled. |
-| `config.js` | Provider switch + (optional) Google API key |
+1. Go to the [Google Cloud Console](https://console.cloud.google.com/) and
+   create (or pick) a project. You will need billing enabled on the project;
+   Google Maps Platform includes a monthly free credit that easily covers
+   personal use of this site.
+2. Under **APIs & Services → Library**, enable these APIs:
+   - **Maps JavaScript API**
+   - **Places API**
+   - **Directions API**
+   - **Distance Matrix API**
+   - **Geocoding API**
+3. Under **APIs & Services → Credentials**, create an **API key**.
+4. **Restrict the key** (important, because it sits in client-side code):
+   - Application restrictions → **HTTP referrers (web sites)** → add your
+     GitHub Pages address, e.g. `https://YOUR-USERNAME.github.io/*`
+     (add `http://localhost:*` too if you test locally).
+   - API restrictions → restrict to the five APIs listed above.
+5. Paste the key into `config.js`:
 
-## Publish on GitHub Pages
+   ```js
+   window.GOOGLE_MAPS_API_KEY = "AIza...your key...";
+   ```
+
+## 2. Publish on GitHub Pages
 
 1. Create a new repository on GitHub, e.g. `bali-itinerary-planner`.
-2. Upload all the files above to the repository root
+2. Upload these files to the repository root:
+   `index.html`, `style.css`, `app.js`, `config.js`, `README.md`
    (drag-and-drop in the GitHub web UI works, or use git):
 
    ```bash
@@ -51,10 +61,13 @@ No build step and no backend.
    and save.
 4. After a minute your site is live at
    `https://YOUR-USERNAME.github.io/bali-itinerary-planner/`.
-   That's it — no API key, no build step. Later updates redeploy
-   automatically when you commit new files.
+   Make sure that exact domain is allowed in your API key's HTTP referrer
+   restrictions (step 1.4).
 
-## Run locally (optional)
+## 3. Run locally (optional)
+
+Opening `index.html` directly from disk mostly works, but a tiny local server
+is more reliable:
 
 ```bash
 cd bali-itinerary-planner
@@ -62,26 +75,14 @@ python3 -m http.server 8000
 # then open http://localhost:8000
 ```
 
-## Optional: switch to Google Maps later
-
-Only if you want Google data (Places autocomplete quality, live-traffic
-driving times, transit mode):
-
-1. In the [Google Cloud Console](https://console.cloud.google.com/), enable
-   billing and these APIs: **Maps JavaScript API**, **Places API**,
-   **Directions API**, **Distance Matrix API**, **Geocoding API**.
-2. Create an API key and restrict it: HTTP referrers →
-   `https://YOUR-USERNAME.github.io/*`; API restrictions → the five APIs.
-3. In `config.js`, set `USE_GOOGLE_MAPS = true` and paste your key.
-4. Commit and push. If Google fails to load for any reason, the site
-   automatically falls back to OpenStreetMap.
+Remember to allow `http://localhost:8000/*` in the API key restrictions.
 
 ## Notes
 
-- OpenStreetMap/Nominatim/OSRM are free community services: search is
-  rate-limited to about one request per second, which the site respects.
-  Travel times are estimates without live traffic.
+- Travel times are Google's estimates; with the traffic option on, driving
+  times use current traffic conditions, not a forecast for May 2027.
 - Your destinations are stored only in your own browser. Use **Export JSON**
   to back them up or share them, and **Import JSON** to load them elsewhere.
 - The sample places button loads a few south-Bali stops (airport, Tanjung
-  Benoa, Nusa Dua, GWK, Padang Padang, Uluwatu Temple, Jimbaran).
+  Benoa, Nusa Dua, GWK, Padang Padang, Uluwatu Temple, Jimbaran) as a
+  starting point.
